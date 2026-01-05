@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auditoría de Control de Asistencia - KPIs</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- SheetJS -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <!-- Iconos -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f3f4f6; }
+        .drag-area { border: 2px dashed #cbd5e1; transition: all 0.3s; }
+        .drag-area.active { border-color: #3b82f6; background-color: #eff6ff; }
+        
+        .filter-select {
+            width: 100%;
+            padding: 4px;
+            font-size: 0.75rem;
+            border: 1px solid #d1d5db;
+            border-radius: 4px;
+            background-color: #fff;
+            color: #374151;
+        }
+        .filter-select:focus { outline: none; border-color: #3b82f6; }
+
+        .kpi-card { transition: all 0.3s ease; animation: fadeIn 0.5s; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body class="text-gray-800">
+
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <!-- Header -->
+        <div class="bg-white rounded-lg shadow-md p-6 mb-6">
+            <h1 class="text-2xl font-bold text-gray-800 mb-2">
+                <i class="fa-solid fa-chart-pie text-blue-600 mr-2"></i>Auditoría de Asistencia y KPIs
+            </h1>
+            <div class="text-sm text-gray-600 bg-blue-50 p-3 rounded border border-blue-100 flex flex-col md:flex-row justify-between gap-4">
+                <div>
+                    <p class="font-bold mb-1">Reglas de Negocio:</p>
+                    <ul class="list-disc ml-5">
+                        <li><strong>Colación Día:</strong> 12:00 - 15:00 | <strong>Noche:</strong> 23:00 - 02:00.</li>
+                        <li><strong>Máx Colación:</strong> 60 min (se reporta exceso).</li>
+                        <li><strong>Salidas Permitidas:</strong> Hasta 2 (Colación + Final). >2 es Exceso.</li>
+                    </ul>
+                </div>
+                <div class="text-right">
+                    <span class="inline-block bg-red-100 text-red-800 text-xs px-2 py-1 rounded font-bold border border-red-200">
+                        <i class="fa-solid fa-mobile-screen-button mr-1"></i> Dispositivos "Mobil" Excluidos
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Upload Section -->
+        <div class="bg-white rounded-lg shadow-md p-8 mb-6 text-center">
+            <div id="drop-zone" class="drag-area rounded-lg p-10 cursor-pointer">
+                <div class="flex flex-col items-center justify-center">
+                    <i class="fa-solid fa-cloud-arrow-up text-4xl text-gray-400 mb-4"></i>
+                    <p class="text-lg font-medium text-gray-700">Arrastra tu archivo Excel o CSV aquí</p>
+                    <p class="text-sm text-gray-500 mt-1">o haz clic para seleccionar</p>
+                    <input type="file" id="file-input" class="hidden" accept=".csv, .xlsx, .xls">
+                </div>
+            </div>
+            <div id="loading" class="hidden mt-4">
+                <i class="fa-solid fa-spinner fa-spin text-blue-600 text-xl"></i> Procesando datos y calculando KPIs...
+            </div>
+            <div id="error-msg" class="hidden mt-4 text-red-600 bg-red-50 p-3 rounded"></div>
+        </div>
+
+        <!-- Results Section -->
+        <div id="results-container" class="hidden">
+            
+            <!-- KPI DASHBOARD DINÁMICO -->
+            <div class="bg-white p-6 rounded-lg shadow-md mb-8 border border-gray-200">
+                <div class="flex flex-col md:flex-row items-center justify-between mb-6 border-b pb-4">
+                    <h2 class="text-xl font-bold text-gray-700"><i class="fa-solid fa-tachograph-digital mr-2"></i>Indicadores de Gestión</h2>
+                    <div class="flex items-center gap-3 mt-4 md:mt-0 w-full md:w-auto">
+                        <label for="kpi-area-selector" class="font-semibold text-gray-600 whitespace-nowrap">Seleccionar Área:</label>
+                        <select id="kpi-area-selector" class="block w-full md:w-64 pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md border bg-gray-50">
+                            <!-- Las opciones se llenarán dinámicamente -->
+                        </select>
+                    </div>
+                </div>
+                
+                <!-- Contenedor de la Tarjeta Única -->
+                <div id="kpi-card-container">
+                    <!-- Aquí se inyectará la tarjeta seleccionada -->
+                </div>
+            </div>
+
+            <!-- Filtros Globales y Botones -->
+            <div class="bg-gray-100 p-4 rounded-lg border border-gray-200 mb-4">
+                <div class="flex flex-col md:flex-row gap-4 items-end">
+                    <div class="w-full md:w-1/3">
+                        <label class="block text-xs font-bold text-gray-700 uppercase mb-1">Búsqueda General</label>
+                        <input type="text" id="global-search" class="block w-full pl-3 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-1 focus:ring-blue-500 sm:text-sm" placeholder="Buscar por nombre, rut, área...">
+                    </div>
+                    
+                    <div class="flex gap-2 w-full md:w-auto">
+                        <button onclick="applyFilters()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded shadow transition flex items-center justify-center font-medium text-sm">
+                            <i class="fa-solid fa-filter mr-2"></i>Aplicar Filtros
+                        </button>
+                        <button onclick="clearFilters()" class="bg-gray-200 hover:bg-gray-300 text-gray-700 px-4 py-2 rounded shadow transition flex items-center justify-center">
+                            <i class="fa-solid fa-eraser"></i>
+                        </button>
+                    </div>
+
+                    <div class="flex-grow text-right self-center">
+                        <span id="rows-count" class="text-sm text-gray-500 font-medium"></span>
+                    </div>
+                    
+                    <button onclick="exportTableToExcel('reporte_anomalias.xlsx')" class="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded shadow transition text-sm flex items-center justify-center">
+                        <i class="fa-solid fa-file-excel mr-2"></i> Descargar Excel
+                    </button>
+                </div>
+            </div>
+
+            <!-- Table -->
+            <div class="bg-white rounded-lg shadow overflow-x-auto border border-gray-200">
+                <table class="min-w-full divide-y divide-gray-200" id="results-table">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/5">Usuario / ID</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">Área / Sección</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">Fecha Turno</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-1/12">Salidas Extra</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/3">Detalle Anomalías</th>
+                            <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">Estado</th>
+                        </tr>
+                        <tr class="bg-gray-100 border-b border-gray-200">
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-user"><option value="">Todos</option></select></th>
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-area"><option value="">Todas</option></select></th>
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-date"><option value="">Todas</option></select></th>
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-exits"><option value="">#</option></select></th>
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-times"><option value="">Todos</option></select></th>
+                            <th class="px-2 py-2"><select class="filter-select" id="filter-status"><option value="">Todos</option></select></th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200" id="table-body"></tbody>
+                </table>
+            </div>
+            <div id="no-results-msg" class="hidden text-center py-8 text-gray-500">
+                No se encontraron anomalías con los filtros aplicados.
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Detalle -->
+    <div id="detail-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 hidden overflow-y-auto h-full w-full z-50 flex items-center justify-center backdrop-blur-sm">
+        <div class="relative mx-auto p-5 border w-11/12 md:w-2/3 shadow-2xl rounded-lg bg-white transform transition-all">
+            <div class="flex justify-between items-center mb-4 border-b pb-3">
+                <div>
+                    <h3 class="text-xl font-bold text-gray-900" id="modal-title">Detalle de Registros</h3>
+                    <p class="text-sm text-gray-500" id="modal-subtitle">Turno del trabajador</p>
+                </div>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-red-500 transition-colors p-2"><i class="fa-solid fa-xmark fa-xl"></i></button>
+            </div>
+            <div class="overflow-y-auto max-h-[60vh]">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50 sticky top-0">
+                        <tr>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Hora</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Movimiento</th>
+                            <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase">Dispositivo</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200" id="modal-table-body"></tbody>
+                </table>
+            </div>
+            <div class="mt-4 text-right">
+                <button onclick="closeModal()" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded text-sm font-medium">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // === ELEMENTOS DOM ===
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('file-input');
+        const loading = document.getElementById('loading');
+        const errorMsg = document.getElementById('error-msg');
+        const resultsContainer = document.getElementById('results-container');
+        
+        // Elementos nuevos para el selector de KPI
+        const kpiAreaSelector = document.getElementById('kpi-area-selector');
+        const kpiCardContainer = document.getElementById('kpi-card-container');
+        
+        const tableBody = document.getElementById('table-body');
+        const globalSearch = document.getElementById('global-search');
+        const noResultsMsg = document.getElementById('no-results-msg');
+        const rowsCountSpan = document.getElementById('rows-count');
+        const modal = document.getElementById('detail-modal');
+        const modalTableBody = document.getElementById('modal-table-body');
+
+        let currentReportData = [];
+        // Guardamos los stats globales para usarlos en el selector
+        let globalKpiStats = {}; 
+
+        const filterSelects = [
+            document.getElementById('filter-user'), document.getElementById('filter-area'), document.getElementById('filter-date'),
+            document.getElementById('filter-exits'), document.getElementById('filter-times'),
+            document.getElementById('filter-status')
+        ];
+
+        // === EVENTOS ===
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('active'); });
+        dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('active'); });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault(); 
+            dropZone.classList.remove('active');
+            if (e.dataTransfer.files.length) processFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => { if (e.target.files.length) processFile(e.target.files[0]); });
+        globalSearch.addEventListener('keypress', (e) => { if (e.key === 'Enter') applyFilters(); });
+        
+        // Evento para cambio de área en KPIs
+        kpiAreaSelector.addEventListener('change', (e) => {
+            renderKpiCard(e.target.value);
+        });
+
+        // === LÓGICA DE NEGOCIO ===
+
+        function parseCustomDate(dateStr, timeStr) {
+            if (!dateStr || !timeStr) return null;
+            try {
+                const parts = dateStr.trim().split('-');
+                if (parts.length !== 3) return null;
+                const timeParts = timeStr.trim().split(':');
+                return new Date(parts[2], parts[1] - 1, parts[0], timeParts[0], timeParts[1], timeParts[2] || 0);
+            } catch (e) { return null; }
+        }
+
+        // Lógica de detección de turno
+        function detectShiftType(startDate) {
+            const h = startDate.getHours();
+            // Turno Día: Entre 06:00 y 17:59 (Inicio típico 07:00)
+            if (h >= 6 && h < 18) return 'DÍA';
+            // Turno Noche: Entre 18:00 y 05:59
+            return 'NOCHE';
+        }
+
+        // Lógica de Ventana de Colación Específica por Turno
+        function isInLunchWindow(dateObj, shiftType) {
+            const h = dateObj.getHours();
+            if (shiftType === 'DÍA') {
+                // Ventana Día: 12:00 a 14:59
+                return (h >= 12 && h < 15);
+            } else {
+                // Ventana Noche: 23:00 a 01:59 (User dijo hasta las 2:00)
+                return (h >= 23 || h < 2);
+            }
+        }
+
+        async function processFile(file) {
+            resetUI();
+            loading.classList.remove('hidden');
+            try {
+                const data = await file.arrayBuffer();
+                const workbook = XLSX.read(data, { type: 'array' });
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                const rawData = XLSX.utils.sheet_to_json(firstSheet, { range: 9, defval: "" });
+                
+                if (rawData.length === 0) throw new Error("No se encontraron datos.");
+                
+                const processedData = analyzeData(rawData);
+                currentReportData = processedData.report;
+                globalKpiStats = processedData.kpis;
+                
+                initKpiDashboard(globalKpiStats);
+                renderResults(processedData);
+            } catch (err) {
+                console.error(err);
+                errorMsg.textContent = "Error: " + err.message;
+                errorMsg.classList.remove('hidden');
+            } finally { loading.classList.add('hidden'); }
+        }
+
+        function analyzeData(data) {
+            let cleanData = data.map(row => {
+                const newRow = {};
+                for (let key in row) newRow[key.trim().toUpperCase()] = row[key];
+                return newRow;
+            }).filter(row => row.FECHA && row.HORA);
+
+            cleanData.forEach(row => {
+                row.TIMESTAMP = parseCustomDate(row.FECHA, row.HORA);
+                row.USER_ID = row.RUT || row['CÓDIGO FICHA'] || row['CÓDIGO DISPOSITIVO'] || "Desconocido";
+                row.USER_NAME = row.NOMBRE || row.USER_ID;
+                row.SECTION = row.SECCIÓN || "Sin Sección"; // Captura de Área
+                row.TYPE_NORMALIZED = row.MOVIMIENTO ? (row.MOVIMIENTO.toUpperCase().includes('SALIDA') ? 'SALIDA' : 'ENTRADA') : 'UNKNOWN';
+                row.DEVICE = row['CÓDIGO DISPOSITIVO'] || '-';
+            });
+
+            // FILTRO DE REGISTROS (Móviles fuera)
+            cleanData = cleanData.filter(d => {
+                const isMobile = d.DEVICE.toUpperCase().includes('MOBIL') || d.DEVICE.toUpperCase().includes('MÓVIL');
+                return d.TIMESTAMP instanceof Date && !isNaN(d.TIMESTAMP) && !isMobile;
+            });
+
+            cleanData.sort((a, b) => {
+                if (a.USER_ID < b.USER_ID) return -1;
+                if (a.USER_ID > b.USER_ID) return 1;
+                return a.TIMESTAMP - b.TIMESTAMP;
+            });
+
+            // Anti-Rebote < 1h
+            const deduplicatedLogs = [];
+            if (cleanData.length > 0) {
+                deduplicatedLogs.push(cleanData[0]);
+                for (let i = 1; i < cleanData.length; i++) {
+                    const current = cleanData[i];
+                    const prev = deduplicatedLogs[deduplicatedLogs.length - 1];
+                    if (current.USER_ID === prev.USER_ID) {
+                        const isSameType = current.TYPE_NORMALIZED === prev.TYPE_NORMALIZED;
+                        const diffHours = (current.TIMESTAMP - prev.TIMESTAMP) / (1000 * 60 * 60);
+                        if (isSameType && diffHours < 1) continue;
+                    }
+                    deduplicatedLogs.push(current);
+                }
+            }
+
+            // --- LÓGICA DE KPIS ---
+            const kpiStats = {};
+
+            // Agrupar Turnos
+            const results = [];
+            const users = {};
+            deduplicatedLogs.forEach(row => {
+                if (!users[row.USER_ID]) users[row.USER_ID] = [];
+                users[row.USER_ID].push(row);
+                
+                // Inicializar KPI tracker por área
+                if(!kpiStats[row.SECTION]) {
+                    kpiStats[row.SECTION] = { 
+                        totalUsers: new Set(), 
+                        excessExits: new Set(), 
+                        lunchExcess: new Set(), 
+                        wrongTime: new Set() 
+                    };
+                }
+                kpiStats[row.SECTION].totalUsers.add(row.USER_ID);
+            });
+
+            for (const userId in users) {
+                const logs = users[userId];
+                let currentShift = [logs[0]];
+                for (let i = 1; i < logs.length; i++) {
+                    const diffHours = (logs[i].TIMESTAMP - logs[i-1].TIMESTAMP) / (1000 * 60 * 60);
+                    if (diffHours > 8) {
+                        analyzeShift(currentShift, results, kpiStats);
+                        currentShift = [];
+                    }
+                    currentShift.push(logs[i]);
+                }
+                if (currentShift.length > 0) analyzeShift(currentShift, results, kpiStats);
+            }
+
+            return { report: results, kpis: kpiStats };
+        }
+
+        function analyzeShift(shiftLogs, results, kpiStats) {
+            if (shiftLogs.length === 0) return;
+            const startLog = shiftLogs[0];
+            const shiftType = detectShiftType(startLog.TIMESTAMP); // Detectar Turno (Día/Noche)
+            const section = startLog.SECTION || "Sin Sección";
+            const userId = startLog.USER_ID;
+
+            const salidas = shiftLogs.filter(l => l.TYPE_NORMALIZED === 'SALIDA');
+            const anomalies = [];
+
+            salidas.forEach(salida => {
+                const nextEntry = shiftLogs.find(l => 
+                    l.TIMESTAMP > salida.TIMESTAMP && l.TYPE_NORMALIZED === 'ENTRADA'
+                );
+
+                if (nextEntry) {
+                    const diffMins = Math.floor((nextEntry.TIMESTAMP - salida.TIMESTAMP) / (1000 * 60));
+                    const isLunchTime = isInLunchWindow(salida.TIMESTAMP, shiftType);
+
+                    if (isLunchTime) {
+                        if (diffMins > 60) {
+                            const excessMins = diffMins - 60;
+                            anomalies.push({ type: 'EXCESO COLACIÓN', text: `<span class='text-red-600 font-bold'>Exc. Colación: ${excessMins} min</span>` });
+                            // KPI update
+                            if(kpiStats[section]) kpiStats[section].lunchExcess.add(userId);
+                        }
+                    } else {
+                        if(diffMins > 10) { 
+                             anomalies.push({ type: 'FUERA HORARIO', text: `<span class='text-yellow-600 font-bold'>${diffMins} min (Fuera de ${shiftType === 'DÍA' ? '12-15' : '23-02'})</span>` });
+                             // KPI update
+                             if(kpiStats[section]) kpiStats[section].wrongTime.add(userId);
+                        }
+                    }
+                }
+            });
+
+            const salidasExtraCount = Math.max(0, salidas.length - 2); 
+            
+            const hasLunchExcess = anomalies.some(a => a.type === 'EXCESO COLACIÓN');
+            const hasWrongTime = anomalies.some(a => a.type === 'FUERA HORARIO');
+            const hasExcessExits = salidasExtraCount > 0;
+
+            if (hasExcessExits && kpiStats[section]) kpiStats[section].excessExits.add(userId);
+
+            if (hasLunchExcess || hasWrongTime || hasExcessExits) {
+                results.push({
+                    user: shiftLogs[0].USER_NAME,
+                    id: shiftLogs[0].USER_ID,
+                    section: section,
+                    shiftType: shiftType, // Guardamos tipo turno para mostrar
+                    date: shiftLogs[0].TIMESTAMP.toLocaleDateString(),
+                    salidasExtra: salidasExtraCount,
+                    details: anomalies.map(a => a.text),
+                    hasLunchExcess: hasLunchExcess,
+                    hasWrongTime: hasWrongTime,
+                    hasExcessExits: hasExcessExits,
+                    rawLogs: shiftLogs
+                });
+            }
+        }
+
+        // === RENDERIZADO KPI ===
+        function initKpiDashboard(kpiStats) {
+            kpiAreaSelector.innerHTML = '';
+            const areas = Object.keys(kpiStats).sort();
+
+            if (areas.length === 0) {
+                kpiCardContainer.innerHTML = '<p class="text-gray-500">No hay datos de áreas disponibles.</p>';
+                return;
+            }
+
+            // Opción por defecto: Resumen General
+            const allOption = document.createElement('option');
+            allOption.value = 'ALL';
+            allOption.text = 'Todas las Áreas (Resumen)';
+            kpiAreaSelector.appendChild(allOption);
+
+            areas.forEach(area => {
+                const option = document.createElement('option');
+                option.value = area;
+                option.text = area;
+                kpiAreaSelector.appendChild(option);
+            });
+
+            // Renderizar la primera vista (Resumen)
+            renderKpiCard('ALL');
+        }
+
+        function renderKpiCard(selectedArea) {
+            kpiCardContainer.innerHTML = '';
+            let stats = { totalUsers: 0, excessExits: 0, lunchExcess: 0, wrongTime: 0, name: 'Resumen General' };
+
+            if (selectedArea === 'ALL') {
+                // Calcular totales
+                let allUsers = new Set();
+                let allExits = new Set();
+                let allLunch = new Set();
+                let allTime = new Set();
+
+                for (const area in globalKpiStats) {
+                    globalKpiStats[area].totalUsers.forEach(u => allUsers.add(u));
+                    globalKpiStats[area].excessExits.forEach(u => allExits.add(u));
+                    globalKpiStats[area].lunchExcess.forEach(u => allLunch.add(u));
+                    globalKpiStats[area].wrongTime.forEach(u => allTime.add(u));
+                }
+                stats.totalUsers = allUsers.size;
+                stats.excessExits = allExits.size;
+                stats.lunchExcess = allLunch.size;
+                stats.wrongTime = allTime.size;
+            } else {
+                // Datos de un área específica
+                const rawStats = globalKpiStats[selectedArea];
+                stats.name = selectedArea;
+                stats.totalUsers = rawStats.totalUsers.size;
+                stats.excessExits = rawStats.excessExits.size;
+                stats.lunchExcess = rawStats.lunchExcess.size;
+                stats.wrongTime = rawStats.wrongTime.size;
+            }
+
+            const total = stats.totalUsers || 1; 
+            const pctExits = ((stats.excessExits / total) * 100).toFixed(1);
+            const pctLunch = ((stats.lunchExcess / total) * 100).toFixed(1);
+            const pctTime = ((stats.wrongTime / total) * 100).toFixed(1);
+
+            const cardHTML = `
+                <div class="kpi-card">
+                    <h3 class="font-bold text-gray-700 text-lg mb-4 border-b pb-2 flex justify-between items-center">
+                        ${stats.name}
+                        <span class="text-sm font-normal text-gray-500 bg-blue-50 px-3 py-1 rounded-full border border-blue-100">
+                            Total Personal: <strong>${stats.totalUsers}</strong>
+                        </span>
+                    </h3>
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <!-- KPI 1 -->
+                        <div class="bg-red-50 rounded-lg p-4 text-center border border-red-100 shadow-sm relative overflow-hidden">
+                            <div class="absolute top-0 right-0 p-2 opacity-10"><i class="fa-solid fa-person-walking-arrow-right fa-3x text-red-600"></i></div>
+                            <div class="text-4xl font-extrabold text-red-600">${pctExits}%</div>
+                            <div class="text-sm text-gray-700 font-bold mt-1">Exceso Salidas</div>
+                            <div class="text-xs text-gray-500 mt-1 bg-white inline-block px-2 rounded-full border border-gray-200">${stats.excessExits} personas</div>
+                        </div>
+                        <!-- KPI 2 -->
+                        <div class="bg-orange-50 rounded-lg p-4 text-center border border-orange-100 shadow-sm relative overflow-hidden">
+                            <div class="absolute top-0 right-0 p-2 opacity-10"><i class="fa-solid fa-utensils fa-3x text-orange-600"></i></div>
+                            <div class="text-4xl font-extrabold text-orange-600">${pctLunch}%</div>
+                            <div class="text-sm text-gray-700 font-bold mt-1">Exceso Colación</div>
+                            <div class="text-xs text-gray-500 mt-1 bg-white inline-block px-2 rounded-full border border-gray-200">${stats.lunchExcess} personas</div>
+                        </div>
+                        <!-- KPI 3 -->
+                        <div class="bg-yellow-50 rounded-lg p-4 text-center border border-yellow-100 shadow-sm relative overflow-hidden">
+                            <div class="absolute top-0 right-0 p-2 opacity-10"><i class="fa-solid fa-clock-rotate-left fa-3x text-yellow-600"></i></div>
+                            <div class="text-4xl font-extrabold text-yellow-600">${pctTime}%</div>
+                            <div class="text-sm text-gray-700 font-bold mt-1">Fuera Horario</div>
+                            <div class="text-xs text-gray-500 mt-1 bg-white inline-block px-2 rounded-full border border-gray-200">${stats.wrongTime} personas</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            kpiCardContainer.innerHTML = cardHTML;
+        }
+
+        // === RENDERIZADO TABLA ===
+        function renderResults(data) {
+            tableBody.innerHTML = '';
+            
+            if (data.report.length === 0) {
+                resultsContainer.classList.remove('hidden');
+                tableBody.innerHTML = '<tr><td colspan="6" class="px-6 py-4 text-center text-green-600 font-bold">¡Excelente! Todos los registros cumplen con la normativa.</td></tr>';
+                return;
+            }
+
+            data.report.forEach((row, index) => {
+                const tr = document.createElement('tr');
+                tr.className = `hover:bg-gray-100 bg-red-50 transition-colors table-row-item`;
+
+                let statusText = [];
+                if (row.hasLunchExcess) statusText.push("EXCESO COLACIÓN");
+                if (row.hasWrongTime) statusText.push("FUERA HORARIO");
+                if (row.hasExcessExits) statusText.push("MÚLTIPLES SALIDAS");
+
+                const detailsHTML = row.details.join('<br>');
+
+                tr.innerHTML = `
+                    <td class="px-6 py-4 whitespace-nowrap">
+                        <div class="text-sm font-bold text-blue-600 cursor-pointer hover:underline hover:text-blue-800 user-name" onclick="openModal(${index})">
+                            ${row.user} <i class="fa-solid fa-eye ml-1 text-xs"></i>
+                        </div>
+                        <div class="text-xs text-gray-500 user-id">${row.id}</div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-700 font-medium section-name">${row.section}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${row.date}</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-center text-sm font-bold ${row.salidasExtra > 0 ? 'text-red-600' : 'text-gray-400'}">
+                        ${row.salidasExtra > 0 ? row.salidasExtra : '-'}
+                    </td>
+                    <td class="px-6 py-4 text-sm text-gray-700">
+                        ${detailsHTML}
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-center">
+                        <span class="hidden filter-value">${statusText.join(', ')}</span>
+                        ${statusText.map(t => `<span class="inline-block bg-red-100 text-red-800 text-xs px-2 py-1 rounded font-bold border border-red-200 mr-1 mb-1">${t}</span>`).join('')}
+                    </td>
+                `;
+                tableBody.appendChild(tr);
+            });
+
+            populateFilters();
+            resultsContainer.classList.remove('hidden');
+            rowsCountSpan.innerText = `Mostrando ${data.report.length} anomalías`;
+        }
+
+        // === MODAL ===
+        function openModal(index) {
+            const data = currentReportData[index];
+            if (!data) return;
+            document.getElementById('modal-title').innerText = `Detalle: ${data.user}`;
+            document.getElementById('modal-subtitle').innerText = `RUT: ${data.id} | Fecha: ${data.date} | ${data.section}`;
+            modalTableBody.innerHTML = '';
+            
+            data.rawLogs.forEach(log => {
+                const tr = document.createElement('tr');
+                const isExit = log.TYPE_NORMALIZED === 'SALIDA';
+                tr.className = isExit ? 'bg-orange-50' : 'bg-green-50';
+                tr.innerHTML = `
+                    <td class="px-4 py-2 text-sm text-gray-700">${formatTime(log.TIMESTAMP)}</td>
+                    <td class="px-4 py-2 text-sm font-semibold ${isExit ? 'text-orange-700' : 'text-green-700'}">
+                        ${isExit ? '<i class="fa-solid fa-arrow-right-from-bracket mr-1"></i>Salida' : '<i class="fa-solid fa-arrow-right-to-bracket mr-1"></i>Entrada'}
+                    </td>
+                    <td class="px-4 py-2 text-sm text-gray-500">${log.DEVICE}</td>
+                `;
+                modalTableBody.appendChild(tr);
+            });
+            modal.classList.remove('hidden');
+        }
+        function closeModal() { modal.classList.add('hidden'); }
+        modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+        // === FILTROS ===
+        function populateFilters() {
+            filterSelects.forEach(sel => sel.innerHTML = '<option value="">Todos</option>');
+            const rows = Array.from(tableBody.getElementsByClassName('table-row-item'));
+            const uniqueValues = [new Set(), new Set(), new Set(), new Set(), new Set(), new Set()];
+
+            rows.forEach(row => {
+                const cells = row.getElementsByTagName('td');
+                for (let i = 0; i < 6; i++) { // 6 columnas ahora
+                    if(i === 5) { // Estado (Col 5)
+                        const hiddenSpan = cells[i].querySelector('.filter-value');
+                        if (hiddenSpan) hiddenSpan.innerText.split(', ').forEach(v => uniqueValues[5].add(v.trim()));
+                    } else if(i === 0) { // Usuario (Col 0)
+                        const nameDiv = cells[i].querySelector('.user-name');
+                        if (nameDiv) uniqueValues[0].add(nameDiv.innerText.trim());
+                    } else if(i === 1) { // Area (Col 1)
+                        uniqueValues[1].add(cells[i].innerText.trim());
+                    } else if(i === 4) { // Detalle (Col 4) - Skip
+                    } else if(i === 2) { uniqueValues[2].add(cells[i].innerText.trim()); // Fecha
+                    } else if(i === 3) { uniqueValues[3].add(cells[i].innerText.trim()); // Salidas
+                    }
+                }
+            });
+
+            uniqueValues.forEach((set, index) => {
+                if(index === 4) return; 
+                Array.from(set).sort().forEach(val => {
+                    const option = document.createElement('option');
+                    option.value = val;
+                    option.innerText = val;
+                    filterSelects[index].appendChild(option);
+                });
+            });
+        }
+
+        function applyFilters() {
+            const globalTerm = globalSearch.value.toLowerCase();
+            const selectedValues = filterSelects.map(sel => sel.value);
+            const rows = tableBody.getElementsByClassName('table-row-item');
+            let visibleCount = 0;
+
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i];
+                const cells = row.getElementsByTagName('td');
+                let matchGlobal = (globalTerm === "" || row.innerText.toLowerCase().includes(globalTerm));
+                let matchFilters = true;
+
+                for (let j = 0; j < 6; j++) {
+                    const filterVal = selectedValues[j];
+                    if (filterVal !== "") {
+                        let cellText = "";
+                        if(j === 5) cellText = cells[j].querySelector('.filter-value').innerText;
+                        else if (j === 0) cellText = cells[j].querySelector('.user-name').innerText.trim();
+                        else cellText = cells[j].innerText.trim();
+                        
+                        if(j===5) { if(!cellText.includes(filterVal)) matchFilters = false; }
+                        else if (cellText !== filterVal) { matchFilters = false; break; }
+                    }
+                }
+                if (matchGlobal && matchFilters) { row.style.display = ""; visibleCount++; }
+                else row.style.display = "none";
+            }
+            rowsCountSpan.innerText = `Mostrando ${visibleCount} anomalías`;
+            if(visibleCount === 0) noResultsMsg.classList.remove('hidden'); else noResultsMsg.classList.add('hidden');
+        }
+
+        function clearFilters() { globalSearch.value = ""; filterSelects.forEach(sel => sel.value = ""); applyFilters(); }
+        function resetUI() { errorMsg.classList.add('hidden'); resultsContainer.classList.add('hidden'); tableBody.innerHTML = ''; kpiCardContainer.innerHTML = ''; clearFilters(); }
+        function formatTime(date) { return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+        // === EXPORTACIÓN ===
+        function exportTableToExcel(filename) {
+            const dataToExport = [["Nombre", "RUT", "Área", "Fecha Turno", "Salidas Extra", "Detalle Anomalías", "Estado"]];
+            const rows = document.querySelectorAll("table tr");
+            
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i].style.display === 'none') continue;
+                if (rows[i].querySelector('select')) continue;
+                if (rows[i].parentNode.tagName === 'THEAD') continue;
+                if (rows[i].closest('#detail-modal')) continue;
+
+                const rowData = [];
+                const cols = rows[i].querySelectorAll("td");
+                if (cols.length === 0) continue;
+
+                const userName = cols[0].querySelector('.user-name').innerText.trim();
+                const userId = cols[0].querySelector('.user-id').innerText.trim();
+                const area = cols[1].innerText.trim();
+                rowData.push(userName);
+                rowData.push(userId);
+                rowData.push(area);
+
+                for (let j = 2; j < cols.length; j++) {
+                    let text = cols[j].cloneNode(true);
+                    let hiddenSpans = text.querySelectorAll('.hidden'); hiddenSpans.forEach(s => s.remove());
+                    let breaks = text.querySelectorAll('br'); breaks.forEach(b => b.replaceWith(' | '));
+                    rowData.push(text.innerText.trim());
+                }
+                dataToExport.push(rowData);
+            }
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.aoa_to_sheet(dataToExport);
+            XLSX.utils.book_append_sheet(wb, ws, "Reporte Auditoría");
+            XLSX.writeFile(wb, filename);
+        }
+    </script>
+</body>
+</html>
